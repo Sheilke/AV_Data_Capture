@@ -1,115 +1,115 @@
-import re
-from lxml import etree
 import json
-from bs4 import BeautifulSoup
-from ADC_function import *
-# import sys
-# import io
-# sys.stdout = io.TextIOWrapper(sys.stdout.buffer, errors = 'replace', line_buffering = True)
+import re
 
-def getActorPhoto(htmlcode): #//*[@id="star_qdt"]/li/a/img
-    soup = BeautifulSoup(htmlcode, 'lxml')
-    a = soup.find_all(attrs={'class': 'avatar-box'})
-    d = {}
-    for i in a:
-        l = i.img['src']
-        t = i.span.get_text()
-        p2 = {t: l}
-        d.update(p2)
-    return d
-def getTitle(a):
+from lxml import etree
+
+import browser_fetch
+from ADC_function import get_html
+
+# tellme.pw/avsox 上列出的最新域名（页面里的 a.tm-link）
+TELLME_URL = 'https://tellme.pw/avsox'
+DEFAULT_BASE = 'https://avsox.shop'
+
+_base_url = None
+
+
+def _base():
+    """从 tellme.pw 取 avsox 最新域名，取不到就用默认域名。"""
+    global _base_url
+    if _base_url:
+        return _base_url
+    base = ''
     try:
-        html = etree.fromstring(a, etree.HTMLParser())
-        result = str(html.xpath('/html/body/div[2]/h3/text()')).strip(" ['']") #[0]
-        return result.replace('/', '')
-    except:
-        return ''
-def getActor(a): #//*[@id="center_column"]/div[2]/div[1]/div/table/tbody/tr[1]/td/text()
-    soup = BeautifulSoup(a, 'lxml')
-    a = soup.find_all(attrs={'class': 'avatar-box'})
-    d = []
-    for i in a:
-        d.append(i.span.get_text())
-    return d
-def getStudio(a):
-    html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-    result1 = str(html.xpath('//p[contains(text(),"制作商: ")]/following-sibling::p[1]/a/text()')).strip(" ['']").replace("', '",' ')
-    return result1
-def getRuntime(a):
-    html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-    result1 = str(html.xpath('//span[contains(text(),"长度:")]/../text()')).strip(" ['分钟']")
-    return result1
-def getLabel(a):
-    html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-    result1 = str(html.xpath('//p[contains(text(),"系列:")]/following-sibling::p[1]/a/text()')).strip(" ['']")
-    return result1
-def getNum(a):
-    html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-    result1 = str(html.xpath('//span[contains(text(),"识别码:")]/../span[2]/text()')).strip(" ['']")
-    return result1
-def getYear(release):
-    try:
-        result = str(re.search('\d{4}',release).group())
-        return result
-    except:
-        return release
-def getRelease(a):
-    html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-    result1 = str(html.xpath('//span[contains(text(),"发行时间:")]/../text()')).strip(" ['']")
-    return result1
-def getCover(htmlcode):
-    html = etree.fromstring(htmlcode, etree.HTMLParser())
-    result = str(html.xpath('/html/body/div[2]/div[1]/div[1]/a/img/@src')).strip(" ['']")
-    return result
-def getCover_small(htmlcode):
-    html = etree.fromstring(htmlcode, etree.HTMLParser())
-    result = str(html.xpath('//*[@id="waterfall"]/div/a/div[1]/img/@src')).strip(" ['']")
-    return result
-def getTag(a):  # 获取演员
-    soup = BeautifulSoup(a, 'lxml')
-    a = soup.find_all(attrs={'class': 'genre'})
-    d = []
-    for i in a:
-        d.append(i.get_text())
-    return d
+        html = get_html(TELLME_URL)
+        hrefs = etree.HTML(html).xpath('//a[contains(@class,"tm-link")]/@href')
+        if hrefs:
+            base = hrefs[0].strip()
+    except Exception:
+        base = ''
+    _base_url = (base or DEFAULT_BASE).rstrip('/')
+    return _base_url
+
+
+def _flat(node):
+    return ' '.join(''.join(node.xpath('.//text()')).split())
+
+
+def _clean(value):
+    return '' if value.strip() in ('', '-') else value.strip()
+
+
+def _detail_rows(html):
+    """详情页 .detail-row => {label(去掉冒号): value}"""
+    e = etree.HTML(html)
+    rows = {}
+    for row in e.xpath('//div[contains(@class,"detail-row")]'):
+        labels = row.xpath('.//*[contains(@class,"detail-label")]')
+        values = row.xpath('.//*[contains(@class,"detail-value")]')
+        if not labels or not values:
+            continue
+        label = _flat(labels[0]).rstrip(':：').strip()
+        rows[label] = _flat(values[0])
+    return rows, e
+
 
 def main(number):
-    a = get_html('https://avsox.host/cn/search/' + number)
-    html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-    result1 = str(html.xpath('//*[@id="waterfall"]/div/a/@href')).strip(" ['']")
-    if result1 == '' or result1 == 'null' or result1 == 'None':
-        a = get_html('https://avsox.host/cn/search/' + number.replace('-', '_'))
-        print(a)
-        html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-        result1 = str(html.xpath('//*[@id="waterfall"]/div/a/@href')).strip(" ['']")
-        if result1 == '' or result1 == 'null' or result1 == 'None':
-            a = get_html('https://avsox.host/cn/search/' + number.replace('_', ''))
-            print(a)
-            html = etree.fromstring(a, etree.HTMLParser())  # //table/tr[1]/td[1]/text()
-            result1 = str(html.xpath('//*[@id="waterfall"]/div/a/@href')).strip(" ['']")
-    web = get_html(result1)
-    soup = BeautifulSoup(web, 'lxml')
-    info = str(soup.find(attrs={'class': 'row movie'}))
-    dic = {
-        'actor': getActor(web),
-        'title': getTitle(web).strip(getNum(web)),
-        'studio': getStudio(info),
-        'outline': '',#
-        'runtime': getRuntime(info),
-        'director': '', #
-        'release': getRelease(info),
-        'number': getNum(info),
-        'cover': getCover(web),
-        'cover_small': getCover_small(a),
-        'imagecut': 3,
-        'tag': getTag(web),
-        'label': getLabel(info),
-        'year': getYear(getRelease(info)),  # str(re.search('\d{4}',getRelease(a)).group()),
-        'actor_photo': getActorPhoto(web),
-        'website': result1,
-        'source': 'avsox.py',
-    }
-    js = json.dumps(dic, ensure_ascii=False, sort_keys=True, indent=4, separators=(',', ':'), )  # .encode('UTF-8')
-    return js
+    number = str(number).upper()
+    try:
+        base = _base()
+        search = browser_fetch.fetch(base + '/cn/search/' + number, wait_selector='a.movie-card')
+        if not search:
+            raise ValueError('avsox 搜索页没抓到')
 
-#print(main('012717_472'))
+        e = etree.HTML(search)
+        href = ''
+        cover_small = ''
+        for card in e.xpath('//a[contains(@class,"movie-card")]'):
+            meta = [t.strip() for t in card.xpath('.//div[contains(@class,"movie-meta")]//span/text()')]
+            num = meta[0].upper() if meta else ''
+            if num == number:
+                href = card.get('href', '')
+                img = card.xpath('.//img/@src')
+                cover_small = img[0].strip() if img else ''
+                break
+        if not href:
+            raise ValueError('avsox 搜索结果里没有 ' + number)
+
+        detail = browser_fetch.fetch(base + href, wait_selector='.detail-row')
+        if not detail:
+            raise ValueError('avsox 详情页没抓到')
+        rows, de = _detail_rows(detail)
+
+        title = _flat(de.xpath('//h1')[0]) if de.xpath('//h1') else ''
+        if title.upper().startswith(number):
+            title = title[len(number):].strip(' -')
+        actors = [_flat(a) for a in de.xpath('//a[contains(@class,"actress-card")]')]
+        actor_photos = {}
+        for a in de.xpath('//a[contains(@class,"actress-card")]'):
+            img = a.xpath('.//img/@src')
+            actor_photos[_flat(a)] = img[0] if img else ''
+        genres = [''.join(x.xpath('.//text()')).strip() for x in de.xpath('//a[contains(@href,"/genres/")]')]
+        covers = de.xpath('//*[contains(@class,"poster-image")]//img/@src')
+        release = rows.get('发行时间', '') or rows.get('發行時間', '')
+        runtime = re.search(r'\d+', rows.get('长度', '') or rows.get('片長', '') or '')
+        dic = {
+            'actor': actors,
+            'title': title,
+            'studio': _clean(rows.get('制作商', '')),
+            'outline': '',
+            'runtime': runtime.group() if runtime else '',
+            'director': _clean(rows.get('导演', '') or rows.get('導演', '')),
+            'release': release,
+            'number': rows.get('识别码', '') or rows.get('識別碼', ''),
+            'cover': covers[0] if covers else '',
+            'cover_small': cover_small,
+            'imagecut': 3,
+            'tag': genres,
+            'label': _clean(rows.get('系列', '')),
+            'year': release[:4] if re.match(r'\d{4}', release) else '',
+            'actor_photo': actor_photos,
+            'website': base + href,
+            'source': 'avsox.py',
+        }
+    except Exception:
+        dic = {"title": ""}
+    return json.dumps(dic, ensure_ascii=False, sort_keys=True, indent=4, separators=(',', ':'), )

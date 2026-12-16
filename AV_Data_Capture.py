@@ -1,4 +1,6 @@
 import argparse
+import sys
+
 from core import *
 from number_parser import get_number
 
@@ -99,6 +101,10 @@ if __name__ == '__main__':
     # Read config.ini
     conf = config.Config(path=config_file)
 
+    # 输出开关校验：[kodi] 与 [infuse] 不能同时关闭
+    if not conf.check_output_targets():
+        sys.exit(1)
+
     version_print = 'Version ' + version
     print('[*]================== AV Data Capture ===================')
     print('[*]' + version_print.center(54))
@@ -116,6 +122,8 @@ if __name__ == '__main__':
         create_data_and_move(single_file_path, conf)
         CEF(conf.success_folder())
         CEF(conf.failed_folder())
+        if conf.infuse_enable():
+            CEF(conf.infuse_output_folder())
         print("[+]All finished!!!")
         input("[+][+]Press enter key exit, you can check the error messge before you exit.")
         exit()
@@ -134,6 +142,8 @@ if __name__ == '__main__':
 
     CEF(conf.success_folder())
     CEF(conf.failed_folder())
+    if conf.infuse_enable():
+        CEF(conf.infuse_output_folder())
     print("[+]All finished!!!")
     if auto_exit:
         exit(0)

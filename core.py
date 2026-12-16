@@ -1,13 +1,16 @@
+import io
 import json
 import os.path
 import re
 import shutil
 import platform
+from urllib.parse import urlsplit
 
 from PIL import Image
 from ADC_function import *
 
 # =========website========
+import avmoo
 import avsox
 import fanza
 import fc2fans_club
@@ -17,6 +20,8 @@ import javdb
 import mgstage
 import xcity
 import javlib
+
+import infuse_output
 
 
 def escape_path(path, escape_literals: str):  # Remove escape literals
@@ -47,6 +52,7 @@ def get_data_from_json(file_number, filepath, conf: config.Config):  # 从JSON�
     """
 
     func_mapping = {
+        "avmoo": avmoo.main,
         "avsox": avsox.main,
         "fc2": fc2fans_club.main,
         "fanza": fanza.main,
@@ -75,11 +81,38 @@ def get_data_from_json(file_number, filepath, conf: config.Config):  # 从JSON�
         sources.insert(0, sources.pop(sources.index("fc2")))
 
     json_data = {}
+    poster_candidates = []
     for source in sources:
-        json_data = json.loads(func_mapping[source](file_number))
-        # if any service return a valid return, break
-        if get_data_state(json_data):
-            break
+        data = json.loads(func_mapping[source](file_number))
+
+        # 源站返回相对图片路径时（如 javbus 的 /pics/cover/xxx.jpg）按站点补全
+        if data:
+            parts = urlsplit(str(data.get('website', '')))
+            if parts.scheme and parts.netloc:
+                origin = parts.scheme + '://' + parts.netloc
+                for key in ('cover', 'cover_small'):
+                    value = data.get(key)
+                    if not value:
+                        continue
+                    items = [origin + item if item.strip().startswith('/') else item
+                             for item in str(value).split(',')]
+                    data[key] = ','.join(items)
+
+        if not get_data_state(data):
+            continue
+
+        # 第一个成功的源提供元数据
+        if not json_data:
+            json_data = data
+
+        # 海报候选：收集所有源的原生竖图（cover_small），后面挑质量最高的
+        for url in str(data.get('cover_small') or '').split(','):
+            url = url.strip().strip('"').strip("'")
+            if url and url not in poster_candidates:
+                poster_candidates.append(url)
+
+    if json_data:
+        json_data['poster_candidates'] = poster_candidates
 
     # Return if data not found in all sources
     if not json_data:
@@ -174,6 +207,52 @@ def small_cover_check(path, number, cover_small, c_word, conf: config.Config, fi
     print('[+]Image Downloaded! ' + path + '/' + number + c_word + '-poster.jpg')
 
 
+def _poster_bytes(url, conf: config.Config):
+    """下载一个图片候选的字节；失败返回 None（静默，不算错误）。"""
+    proxy, timeout, _retry = conf.proxy()
+    parts = urlsplit(str(url))
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36'}
+    if parts.scheme and parts.netloc:
+        headers['Referer'] = parts.scheme + '://' + parts.netloc + '/'
+    try:
+        if proxy:
+            proxies = {"http": "http://" + str(proxy), "https": "https://" + str(proxy)}
+            result = requests.get(url, headers=headers, timeout=timeout, proxies=proxies)
+        else:
+            result = requests.get(url, headers=headers, timeout=timeout)
+        if result.status_code == 200 and result.content:
+            return result.content
+    except Exception:
+        pass
+    return None
+
+
+def choose_portrait_poster(candidates, conf: config.Config):
+    """在多个源的 cover_small 里挑分辨率最高的原生竖图（高 > 宽）。
+
+    返回 (bytes, url)；一个竖图都没有时返回 (None, '') —— 调用方回退到裁 fanart。
+    """
+    best = None
+    for url in candidates:
+        data = _poster_bytes(url, conf)
+        if not data:
+            continue
+        try:
+            with Image.open(io.BytesIO(data)) as img:
+                width, height = img.size
+        except Exception:
+            continue
+        if height <= width:
+            continue
+        score = width * height
+        if best is None or score > best[0]:
+            best = (score, data, url)
+    if best is None:
+        return None, ''
+    return best[1], best[2]
+
+
 def create_folder(success_folder, location_rule, json_data, conf: config.Config):  # 创建文件夹
     title, studio, year, outline, runtime, director, actor_photo, release, number, cover, website= get_info(json_data)
     if len(location_rule) > 240:  # 新建成功输出文件夹
@@ -198,13 +277,18 @@ def create_folder(success_folder, location_rule, json_data, conf: config.Config)
 def download_file_with_filename(url, filename, path, conf: config.Config, filepath, failed_folder):
     proxy, timeout, retry_count = conf.proxy()
 
+    # 图片站（如 javbus）直链会校验 Referer，缺省会返回 403
+    parts = urlsplit(str(url))
+    headers = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36'}
+    if parts.scheme and parts.netloc:
+        headers['Referer'] = parts.scheme + '://' + parts.netloc + '/'
+
     for i in range(retry_count):
         try:
             if not proxy == '':
                 if not os.path.exists(path):
                     os.makedirs(path)
-                headers = {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36'}
                 r = requests.get(url, headers=headers, timeout=timeout,
                                  proxies={"http": "http://" + str(proxy), "https": "https://" + str(proxy)})
                 if r == '':
@@ -216,8 +300,6 @@ def download_file_with_filename(url, filename, path, conf: config.Config, filepa
             else:
                 if not os.path.exists(path):
                     os.makedirs(path)
-                headers = {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/68.0.3440.106 Safari/537.36'}
                 r = requests.get(url, timeout=timeout, headers=headers)
                 if r == '':
                     print('[-]Movie Data not found!')
@@ -346,13 +428,14 @@ def cutImage(imagecut, path, number, c_word):
 
 def paste_file_to_folder(filepath, path, number, c_word, conf: config.Config):  # 文件路径，番号，后缀，要移动至的位置
     houzhui = str(re.search('[.](AVI|RMVB|WMV|MOV|MP4|MKV|FLV|TS|WEBM|avi|rmvb|wmv|mov|mp4|mkv|flv|ts|webm)$', filepath).group())
+    destination = path + '/' + number + c_word + houzhui
 
     try:
         # 如果soft_link=1 使用软链接
         if conf.soft_link():
-            os.symlink(filepath, path + '/' + number + c_word + houzhui)
+            os.symlink(filepath, destination)
         else:
-            os.rename(filepath, path + '/' + number + c_word + houzhui)
+            os.rename(filepath, destination)
         if os.path.exists(os.getcwd() + '/' + number + c_word + '.srt'):  # 字幕移动
             os.rename(os.getcwd() + '/' + number + c_word + '.srt', path + '/' + number + c_word + '.srt')
             print('[+]Sub moved!')
@@ -362,6 +445,7 @@ def paste_file_to_folder(filepath, path, number, c_word, conf: config.Config):  
         elif os.path.exists(os.getcwd() + '/' + number + c_word + '.sub'):
             os.rename(os.getcwd() + '/' + number + c_word + '.sub', path + '/' + number + c_word + '.sub')
             print('[+]Sub moved!')
+        return destination
     except FileExistsError:
         print('[-]File Exists! Please check your movie!')
         print('[-]move to the root folder of the program.')
@@ -427,6 +511,10 @@ def debug_print(data: json):
 
 
 def core_main(file_path, number_th, conf: config.Config):
+    # 输出开关校验：[kodi] 与 [infuse] 不能同时关闭
+    if not conf.check_output_targets():
+        return
+
     # =======================================================================初始化所需变量
     multi_part = 0
     part = ''
@@ -468,31 +556,54 @@ def core_main(file_path, number_th, conf: config.Config):
     if conf.debug():
         debug_print(json_data)
 
-    # 创建文件夹
-    path = create_folder(conf.success_folder(), json_data['location_rule'], json_data, conf)
-
     # main_mode
     #  1: 刮削模式 / Scraping mode
     #  2: 整理模式 / Organizing mode
+    kodi_on, infuse_on = conf.output_targets()
     if conf.main_mode() == 1:
         if multi_part == 1:
             number += part  # 这时number会被附加上CD1后缀
 
-        # 检查小封面
-        if imagecut == 3:
-            small_cover_check(path, number, json_data['cover_small'], c_word, conf, filepath, conf.failed_folder())
+        # 干活目录：Kodi 关闭时直接在 Infuse 树里干活，省掉一次拷贝
+        root = conf.success_folder() if kodi_on else conf.infuse_output_folder()
+        path = create_folder(root, json_data['location_rule'], json_data, conf)
 
-        # creatFolder会返回番号路径
+        # 海报：遍历所有可用源收集到的原生竖图（cover_small），取分辨率最高的；
+        # 一个原生竖图都没有时，才从横版 fanart 裁。
+        candidates = json_data.get('poster_candidates') or []
+        poster_bytes, poster_url = choose_portrait_poster(candidates, conf)
+        poster_file = path + '/' + number + c_word + '-poster.jpg'
+        if poster_bytes:
+            with open(poster_file, 'wb') as code:
+                code.write(poster_bytes)
+            print('[+]Image Downloaded! ' + poster_file + '  (竖图: ' + poster_url + ')')
+
+        # 下载封面
         image_download(json_data['cover'], number, c_word, path, conf, filepath, conf.failed_folder())
 
-        # 裁剪图
-        cutImage(imagecut, path, number, c_word)
+        # 裁剪图（没有竖版小图时才裁）
+        if not poster_bytes:
+            cutImage(imagecut if imagecut in (0, 1) else 1, path, number, c_word)
 
-        # 打印文件
-        print_files(path, c_word, json_data['naming_rule'], part, cn_sub, json_data, filepath, conf.failed_folder(), tag, json_data['actor_list'], liuchu)
+        # Kodi 侧 NFO：只出 Infuse 时不写
+        if kodi_on:
+            print_files(path, c_word, json_data['naming_rule'], part, cn_sub, json_data, filepath, conf.failed_folder(), tag, json_data['actor_list'], liuchu)
 
-        # 移动文件
-        paste_file_to_folder(filepath, path, number, c_word, conf)
+        # 搬片 + 搬字幕
+        video_path = paste_file_to_folder(filepath, path, number, c_word, conf)
+
+        # Infuse 侧产物
+        if infuse_on and video_path and os.path.exists(video_path):
+            if kodi_on:
+                # 两棵树都在：另建 Infuse 目录，把影片链接过去
+                infuse_dir = create_folder(conf.infuse_output_folder(), json_data['location_rule'], json_data, conf)
+                infuse_output.export_infuse_output(json_data, video_path, infuse_dir, conf, cn_sub, liuchu)
+            else:
+                # 只出 Infuse：干活目录就是 Infuse 目录，就地补 NFO 与海报
+                infuse_output.export_infuse_output(json_data, video_path, path, conf, cn_sub, liuchu, in_place=True)
     elif conf.main_mode() == 2:
+        # 创建文件夹
+        root = conf.success_folder() if kodi_on else conf.infuse_output_folder()
+        path = create_folder(root, json_data['location_rule'], json_data, conf)
         # 移动文件
         paste_file_to_folder_mode2(filepath, path, multi_part, number, part, c_word, conf)

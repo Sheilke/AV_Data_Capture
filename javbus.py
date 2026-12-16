@@ -38,6 +38,28 @@ def getCover(htmlcode):  #获取封面链接
     doc = pq(htmlcode)
     image = doc('a.bigImage')
     return image.attr('href')
+
+
+def getCover_small(cover, number):  # 搜索页的竖版缩略图（147x200）
+    # 详情页大图 .../pics/cover/xxxx_b.jpg，对应竖图 .../pics/thumb/xxxx.jpg
+    if cover:
+        m = re.search(r'/pics/cover/([^/]+?)(?:_b)?\.[A-Za-z]+$', cover)
+        if m:
+            return cover.split('/pics/')[0] + '/pics/thumb/' + m.group(1) + '.jpg'
+    try:
+        htmlcode = get_html('https://www.javbus.com/search/' + number)
+        html = etree.fromstring(htmlcode, etree.HTMLParser())
+        srcs = html.xpath('//a[contains(@class,"movie-box")]//img/@src')
+        if srcs:
+            s = srcs[0].strip()
+            if s.startswith('//'):
+                return 'https:' + s
+            if s.startswith('/'):
+                return 'https://www.javbus.com' + s
+            return s
+    except Exception:
+        pass
+    return ''
 def getRelease(htmlcode): #获取出版日期
     html = etree.fromstring(htmlcode, etree.HTMLParser())
     result = str(html.xpath('/html/body/div[5]/div[1]/div[2]/p[2]/text()')).strip(" ['']")
@@ -107,6 +129,7 @@ def main_uncensored(number):
         'release': getRelease(htmlcode),
         'number': getNum(htmlcode),
         'cover': getCover(htmlcode),
+        'cover_small': getCover_small(getCover(htmlcode), number),
         'tag': getTag(htmlcode),
         'label': getSerise(htmlcode),
         'imagecut': 0,
@@ -137,6 +160,7 @@ def main(number):
                 'release': getRelease(htmlcode),
                 'number': getNum(htmlcode),
                 'cover': getCover(htmlcode),
+                'cover_small': getCover_small(getCover(htmlcode), number),
                 'imagecut': 1,
                 'tag': getTag(htmlcode),
                 'label': getSerise(htmlcode),
