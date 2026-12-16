@@ -135,6 +135,16 @@ class Config:
         except (ValueError, configparser.NoSectionError, configparser.NoOptionError):
             return 180
 
+    def mapping_language(self) -> str:
+        """名称映射表输出语言：[mapping] language = zh_cn / zh_tw / jp"""
+        try:
+            lang = (self.conf.get("mapping", "language") or "").strip()
+        except (configparser.NoSectionError, configparser.NoOptionError):
+            lang = ""
+        if lang not in ("zh_cn", "zh_tw", "jp"):
+            lang = "zh_cn"
+        return lang
+
     def browser_javdb_credentials(self):
         """JavDB 账号（[browser] javdb_username / javdb_password），缺省为空。"""
         try:
@@ -218,6 +228,10 @@ class Config:
         conf.set(sec10, "wait", "180")  # 等用户手动过验证的秒数（超时自动关闭窗口）
         conf.set(sec10, "javdb_username", "")  # JavDB 账号（可选，留空则手动登录）
         conf.set(sec10, "javdb_password", "")
+
+        sec11 = "mapping"
+        conf.add_section(sec11)
+        conf.set(sec11, "language", "zh_cn")  # 映射表输出语言：zh_cn / zh_tw / jp
 
         return conf
 

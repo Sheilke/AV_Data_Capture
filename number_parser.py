@@ -25,6 +25,12 @@ def get_number(filepath: str) -> str:
     'snis-829'
     >>> get_number("snis-829-C.mp4")
     'snis-829'
+    >>> get_number("Sample-snis-829.mp4")
+    'snis-829'
+    >>> get_number("2024-01-01 snis-829.mp4")
+    'snis-829'
+    >>> get_number("fc2ppv-1234567.mp4")
+    'FC2-1234567'
     """
     filepath = os.path.basename(filepath)
 
@@ -32,11 +38,15 @@ def get_number(filepath: str) -> str:
         filepath = filepath.replace("_", "-")
         filepath.strip('22-sht.me').strip('-HD').strip('-hd')
         filename = str(re.sub("\[\d{4}-\d{1,2}-\d{1,2}\] - ", "", filepath))  # 去除文件名中时间
-        if 'FC2' or 'fc2' in filename:
-            filename = filename.replace('-PPV', '').replace('PPV-', '').replace('FC2PPV-', 'FC2-').replace('FC2PPV_', 'FC2-')
-            filename = filename.replace('-ppv', '').replace('ppv-', '').replace('fc2ppv-', 'FC2-').replace('fc2ppv_', 'FC2-')
-        file_number = re.search(r'\w+-\w+', filename, re.A).group()
-        return file_number
+        if 'fc2' in filename.lower():
+            # FC2 番号统一成 FC2-<数字>（原来的链式 replace 会把连字符吃掉）
+            filename = re.sub(r'(?i)fc2[-_\s]*ppv[-_\s]*', 'FC2-', filename)
+            filename = re.sub(r'(?i)^fc2[-_\s]*(?=\d)', 'FC2-', filename)
+        # 优先「纯字母-数字」的番号，避开 Sample-midv / 2024-01 这类前缀干扰
+        match = re.search(r'(?<![A-Za-z0-9])[A-Za-z]+-\d+', filename, re.A) or re.search(r'\w+-\w+', filename, re.A)
+        if match:
+            return match.group()
+        return os.path.splitext(filepath)[0]
     else:  # 提取不含减号-的番号，FANZA CID
         try:
             return str(re.findall(r'(.+?)\.', str(re.search('([^<>/\\\\|:""\\*\\?]+)\\.\\w+$', filepath).group()))).strip("['']").replace('_', '-')

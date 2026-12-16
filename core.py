@@ -22,6 +22,7 @@ import xcity
 import javlib
 
 import infuse_output
+import name_map
 
 
 def escape_path(path, escape_literals: str):  # Remove escape literals
@@ -138,6 +139,11 @@ def get_data_from_json(file_number, filepath, conf: config.Config):  # 从JSON�
         cover_small = ''
     imagecut = json_data['imagecut']
     tag = str(json_data['tag']).strip("[ ]").replace("'", '').replace(" ", '').split(',')  # 字符串转列表 @
+
+    # 演员名 / 标签 / 厂商等按映射表转换（未命中保留原名）
+    mapping_language = conf.mapping_language()
+    actor_list = [name_map.map_actor(a.strip(), mapping_language) for a in actor_list if a.strip()]
+    tag = [m for m in (name_map.map_info(t.strip(), mapping_language) for t in tag if t.strip()) if m]
     actor = str(actor_list).strip("[ ]").replace("'", '').replace(" ", '')
 
     if title == '' or number == '':
@@ -177,6 +183,8 @@ def get_data_from_json(file_number, filepath, conf: config.Config):  # 从JSON�
     # 返回处理后的json_data
     json_data['title'] = title
     json_data['actor'] = actor
+    json_data['studio'] = name_map.map_info(studio, mapping_language)
+    json_data['director'] = name_map.map_info(json_data.get('director', ''), mapping_language)
     json_data['release'] = release
     json_data['cover_small'] = cover_small
     json_data['tag'] = tag
