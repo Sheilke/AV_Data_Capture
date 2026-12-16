@@ -358,3 +358,16 @@ kawd00969.mp4
 **tg官方电报群:[ 点击进群](https://t.me/joinchat/J54y1g3-a7nxJ_-WS4-KFQ)**
 
 
+
+---
+
+## 致谢
+
+本仓库在原项目基础上增加了 Infuse 输出、浏览器抓取、数据源修复与名称映射等改动，参考并致谢以下作者与仓库：
+
+- [yoshiko2/AV_Data_Capture](https://github.com/yoshiko2/AV_Data_Capture)：原项目作者 yoshiko2，本仓库基于其 CLI 版本二次开发
+- [moyy996/AVDC](https://github.com/moyy996/avdc)：原项目的 GUI 版本，参考了其元数据与命名规则
+- [sqzw-x/mdcx](https://github.com/sqzw-x/mdcx)：`resources/mapping_table/` 中的演员/标签/厂商/导演名称映射表（`mapping_actor.xml`、`mapping_info.xml`）及其映射逻辑均来自该项目
+- [JavdexLabs/Javdex](https://github.com/JavdexLabs/Javdex)：浏览器抓取、反爬与年龄验证处理、精确番号匹配等思路参考
+
+同时感谢 Playwright、PyQuery 等开源项目。
