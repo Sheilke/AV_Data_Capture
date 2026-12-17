@@ -38,7 +38,7 @@ def getXpathSingle(htmlcode,xpath):
 
 def get_proxy(proxy: str) -> dict:
     if proxy:
-        proxies = {"http": "http://" + proxy, "https": "https://" + proxy}
+        proxies = {"http": "http://" + proxy, "https": "http://" + proxy}
     else:
         proxies = {}
 

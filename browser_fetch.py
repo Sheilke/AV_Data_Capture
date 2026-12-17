@@ -10,8 +10,14 @@
   同一个站点本次运行里记住「需要浏览器」，后续请求直接走浏览器，不再先试 requests。
 """
 
+import os
 import time
 from urllib.parse import urlparse
+
+# 验证码桥：程序把验证码图片写到 SOLVE_IMG，轮询 SOLVE_TXT，读到答案（有效字符）后自动填入并提交
+SOLVE_DIR = os.path.expanduser("~/.adc_captcha")
+SOLVE_IMG = os.path.join(SOLVE_DIR, "captcha.png")
+SOLVE_TXT = os.path.join(SOLVE_DIR, "answer.txt")
 
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -89,6 +95,7 @@ class _Browser:
         self._headless = None
         self._hosts = set()  # 已知需要浏览器的站点
         self._fill_hint_url = None
+        self._solve_src = None
 
     # ---------- 会话管理 ----------
 
@@ -114,6 +121,7 @@ class _Browser:
         self._page = None
         self._headless = None
         self._fill_hint_url = None
+        self._solve_src = None
 
     def close(self) -> None:
         self._close_ctx()
@@ -154,6 +162,13 @@ class _Browser:
             viewport={"width": 1440, "height": 900},
             ignore_https_errors=True,
         )
+        # DMM/FANZA 年龄确认：直接带上已确认 Cookie，省掉门禁页
+        try:
+            self._ctx.add_cookies([
+                {"name": "age_check_done", "value": "1", "domain": ".dmm.co.jp", "path": "/"},
+            ])
+        except Exception:
+            pass
         self._page = self._ctx.new_page()
         self._headless = headless
         return self._page
@@ -245,6 +260,40 @@ class _Browser:
             pass
         return False
 
+    def _solve_bridge(self, page) -> bool:
+        """验证码桥：截图验证码到 SOLVE_IMG，外部把答案写入 SOLVE_TXT 后自动填入提交。"""
+        try:
+            img = page.query_selector('img[src*="captcha"]')
+            form = page.query_selector('form[action="/auth/signin"]') or page.query_selector("form")
+            if img is None or form is None:
+                return False
+            src = img.get_attribute("src") or ""
+            if src and src != self._solve_src:
+                os.makedirs(SOLVE_DIR, exist_ok=True)
+                img.screenshot(path=SOLVE_IMG)
+                self._solve_src = src
+                print("[!] 验证码已写到 {}，把答案写入 {} 即可自动填入。".format(SOLVE_IMG, SOLVE_TXT))
+            if os.path.exists(SOLVE_TXT):
+                with open(SOLVE_TXT, encoding="utf-8") as fh:
+                    answer = fh.read().strip()
+                try:
+                    os.remove(SOLVE_TXT)
+                except OSError:
+                    pass
+                if answer:
+                    inp = form.query_selector('input[name="_rucaptcha"]')
+                    if inp is None:
+                        return False
+                    inp.fill(answer)
+                    btn = form.query_selector('button[type="submit"], input[type="submit"], button')
+                    if btn is not None:
+                        btn.click()
+                    print("[+] 已填入验证码并提交。")
+                    return True
+        except Exception:
+            pass
+        return False
+
     def _wait_user(self, page, wait_seconds: int):
         """可见窗口：等用户手动过验证，通过后返回 HTML，超时关闭窗口并返回 None。"""
         if is_login_url(page.url):
@@ -258,6 +307,7 @@ class _Browser:
             try:
                 page.wait_for_timeout(1000)
                 self._auto_pass(page)
+                self._solve_bridge(page)
                 html = page.content()
             except Exception as exc:
                 print("[-] 浏览器窗口已关闭或出错：{}".format(exc))

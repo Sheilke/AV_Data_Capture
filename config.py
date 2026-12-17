@@ -4,9 +4,18 @@ import configparser
 
 class Config:
     def __init__(self, path: str = "config.ini"):
+        # 相对路径在 cwd 找不到时，回退到本文件所在目录（ADC_function 等处用默认路径调用）
+        if not os.path.exists(path) and not os.path.isabs(path):
+            _alt = os.path.join(os.path.dirname(os.path.abspath(__file__)), path)
+            if os.path.exists(_alt):
+                path = _alt
         if os.path.exists(path):
             self.conf = configparser.ConfigParser()
             self.conf.read(path, encoding="utf-8")
+            # 本机覆盖（凭据等不進版本库）：同目录 config.local.ini
+            _local = os.path.join(os.path.dirname(os.path.abspath(path)), "config.local.ini")
+            if os.path.exists(_local):
+                self.conf.read(_local, encoding="utf-8")
         else:
             print("[-] Config file not found! Use the default settings")
             self.conf = self._default_config()

@@ -2,6 +2,7 @@ import io
 import json
 import os.path
 import re
+import errno
 import shutil
 import platform
 from urllib.parse import urlsplit
@@ -34,7 +35,10 @@ def escape_path(path, escape_literals: str):  # Remove escape literals
 
 def moveFailedFolder(filepath, failed_folder):
     print('[-]Move to Failed output folder')
-    shutil.move(filepath, str(os.getcwd()) + '/' + failed_folder + '/')
+    if not os.path.isabs(failed_folder):
+        failed_folder = os.path.join(os.getcwd(), failed_folder)
+    os.makedirs(failed_folder, exist_ok=True)
+    shutil.move(filepath, os.path.join(failed_folder, os.path.basename(filepath)))
     return 
 
 
@@ -225,7 +229,7 @@ def _poster_bytes(url, conf: config.Config):
         headers['Referer'] = parts.scheme + '://' + parts.netloc + '/'
     try:
         if proxy:
-            proxies = {"http": "http://" + str(proxy), "https": "https://" + str(proxy)}
+            proxies = {"http": "http://" + str(proxy), "https": "http://" + str(proxy)}
             result = requests.get(url, headers=headers, timeout=timeout, proxies=proxies)
         else:
             result = requests.get(url, headers=headers, timeout=timeout)
@@ -298,7 +302,7 @@ def download_file_with_filename(url, filename, path, conf: config.Config, filepa
                 if not os.path.exists(path):
                     os.makedirs(path)
                 r = requests.get(url, headers=headers, timeout=timeout,
-                                 proxies={"http": "http://" + str(proxy), "https": "https://" + str(proxy)})
+                                 proxies={"http": "http://" + str(proxy), "https": "http://" + str(proxy)})
                 if r == '':
                     print('[-]Movie Data not found!')
                     return 
@@ -434,6 +438,16 @@ def cutImage(imagecut, path, number, c_word):
         print('[+]Image Copyed!     ' + path + '/' + number + c_word + '-poster.jpg')
 
 
+def move_file(src, dst):
+    """移动文件；跨卷（如本地 <-> SMB、或两个不同 SMB 卷）os.rename 会报 EXDEV，退回 shutil.move。"""
+    try:
+        os.rename(src, dst)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        shutil.move(src, dst)
+
+
 def paste_file_to_folder(filepath, path, number, c_word, conf: config.Config):  # 文件路径，番号，后缀，要移动至的位置
     houzhui = str(re.search('[.](AVI|RMVB|WMV|MOV|MP4|MKV|FLV|TS|WEBM|avi|rmvb|wmv|mov|mp4|mkv|flv|ts|webm)$', filepath).group())
     destination = path + '/' + number + c_word + houzhui
@@ -443,15 +457,15 @@ def paste_file_to_folder(filepath, path, number, c_word, conf: config.Config):  
         if conf.soft_link():
             os.symlink(filepath, destination)
         else:
-            os.rename(filepath, destination)
+            move_file(filepath, destination)
         if os.path.exists(os.getcwd() + '/' + number + c_word + '.srt'):  # 字幕移动
-            os.rename(os.getcwd() + '/' + number + c_word + '.srt', path + '/' + number + c_word + '.srt')
+            move_file(os.getcwd() + '/' + number + c_word + '.srt', path + '/' + number + c_word + '.srt')
             print('[+]Sub moved!')
         elif os.path.exists(os.getcwd() + '/' + number + c_word + '.ssa'):
-            os.rename(os.getcwd() + '/' + number + c_word + '.ssa', path + '/' + number + c_word + '.ssa')
+            move_file(os.getcwd() + '/' + number + c_word + '.ssa', path + '/' + number + c_word + '.ssa')
             print('[+]Sub moved!')
         elif os.path.exists(os.getcwd() + '/' + number + c_word + '.sub'):
-            os.rename(os.getcwd() + '/' + number + c_word + '.sub', path + '/' + number + c_word + '.sub')
+            move_file(os.getcwd() + '/' + number + c_word + '.sub', path + '/' + number + c_word + '.sub')
             print('[+]Sub moved!')
         return destination
     except FileExistsError:
@@ -472,7 +486,7 @@ def paste_file_to_folder_mode2(filepath, path, multi_part, number, part, c_word,
         if conf.soft_link():
             os.symlink(filepath, path + '/' + number + part + c_word + houzhui)
         else:
-            os.rename(filepath, path + '/' + number + part + c_word + houzhui)
+            move_file(filepath, path + '/' + number + part + c_word + houzhui)
         if os.path.exists(number + '.srt'):  # 字幕移动
             os.rename(number + part + c_word + '.srt', path + '/' + number + part + c_word + '.srt')
             print('[+]Sub moved!')
@@ -597,18 +611,20 @@ def core_main(file_path, number_th, conf: config.Config):
         if kodi_on:
             print_files(path, c_word, json_data['naming_rule'], part, cn_sub, json_data, filepath, conf.failed_folder(), tag, json_data['actor_list'], liuchu)
 
-        # 搬片 + 搬字幕
+        # 只出 Infuse：先就地写好 NFO/海报，视频最后才搬（move_file 只在刮削与产物都成功后执行）
+        infuse_only = infuse_on and not kodi_on
+        if infuse_only:
+            infuse_output.export_infuse_output(
+                json_data, path + '/' + number + c_word + '.mp4', path, conf,
+                cn_sub, liuchu, in_place=True, video_pending=True)
+
+        # 搬片 + 搬字幕（最后一步）
         video_path = paste_file_to_folder(filepath, path, number, c_word, conf)
 
-        # Infuse 侧产物
-        if infuse_on and video_path and os.path.exists(video_path):
-            if kodi_on:
-                # 两棵树都在：另建 Infuse 目录，把影片链接过去
-                infuse_dir = create_folder(conf.infuse_output_folder(), json_data['location_rule'], json_data, conf)
-                infuse_output.export_infuse_output(json_data, video_path, infuse_dir, conf, cn_sub, liuchu)
-            else:
-                # 只出 Infuse：干活目录就是 Infuse 目录，就地补 NFO 与海报
-                infuse_output.export_infuse_output(json_data, video_path, path, conf, cn_sub, liuchu, in_place=True)
+        # 两棵树都在：另建 Infuse 目录，把影片链接过去
+        if infuse_on and kodi_on and video_path and os.path.exists(video_path):
+            infuse_dir = create_folder(conf.infuse_output_folder(), json_data['location_rule'], json_data, conf)
+            infuse_output.export_infuse_output(json_data, video_path, infuse_dir, conf, cn_sub, liuchu)
     elif conf.main_mode() == 2:
         # 创建文件夹
         root = conf.success_folder() if kodi_on else conf.infuse_output_folder()

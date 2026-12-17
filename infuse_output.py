@@ -306,14 +306,18 @@ def cleanup_kodi_images(target_dir: str, basename: str) -> None:
 
 
 def export_infuse_output(json_data, video_path: str, target_dir: str, conf,
-                         cn_sub: str, liuchu: str, in_place: bool = False) -> str:
+                         cn_sub: str, liuchu: str, in_place: bool = False,
+                         video_pending: bool = False) -> str:
     """导出单片到 Infuse 树，返回 Infuse 目录；失败返回空串。
 
     target_dir : Infuse 树里的目标目录（调用方按与 Kodi 树相同的规则创建）
     in_place   : True 表示目标目录就是干活的工作目录（Kodi 关闭时的情形），
                  视频、字幕、背景图已经在那儿了，只需补 NFO 与海报。
     """
-    if not video_path or not os.path.exists(video_path):
+    if video_pending:
+        # 视频还没搬进来：先写好 NFO/海报，视频随后由 paste_file_to_folder 落位
+        pass
+    elif not video_path or not os.path.exists(video_path):
         return ''
     if not target_dir:
         return ''
@@ -331,7 +335,7 @@ def export_infuse_output(json_data, video_path: str, target_dir: str, conf,
     # 视频
     target_video = os.path.join(target_dir, basename + os.path.splitext(video_path)[1])
     video_linked = ''
-    if not os.path.exists(target_video):
+    if not video_pending and not os.path.exists(target_video):
         try:
             video_linked = link_video(video_path, target_video, conf.infuse_link_mode())
             print('[+]Infuse: video linked!    ' + target_video + ' (' + video_linked + ')')
@@ -350,7 +354,7 @@ def export_infuse_output(json_data, video_path: str, target_dir: str, conf,
         return ''
 
     # 字幕：与视频严格同名，Infuse 才能识别
-    if conf.infuse_subtitle():
+    if conf.infuse_subtitle() and not video_pending:
         export_subtitles(source_dir, target_dir, basename, conf.infuse_link_mode())
 
     # 背景图：Kodi 的 -fanart.jpg 原样带过去

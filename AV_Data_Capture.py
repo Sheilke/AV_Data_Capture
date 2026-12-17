@@ -81,13 +81,17 @@ def create_data_and_move(file_path: str, c: config.Config):
         print("[-] [{}] ERROR:".format(file_path))
         print('[-]', err)
 
+        failed_folder = conf.failed_folder()
+        if not os.path.isabs(failed_folder):
+            failed_folder = os.path.join(os.getcwd(), failed_folder)
+        os.makedirs(failed_folder, exist_ok=True)
         if c.soft_link():
             print("[-]Link {} to failed folder".format(file_path))
-            os.symlink(file_path, str(os.getcwd()) + "/" + conf.failed_folder() + "/")
+            os.symlink(file_path, os.path.join(failed_folder, os.path.basename(file_path)))
         else:
             try:
                 print("[-]Move [{}] to failed folder".format(file_path))
-                shutil.move(file_path, str(os.getcwd()) + "/" + conf.failed_folder() + "/")
+                shutil.move(file_path, os.path.join(failed_folder, os.path.basename(file_path)))
             except Exception as err:
                 print('[!]', err)
 
