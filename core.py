@@ -5,6 +5,9 @@ import re
 import errno
 import shutil
 import platform
+import configparser
+import shlex
+import subprocess
 from urllib.parse import urlsplit
 
 from PIL import Image
@@ -442,8 +445,103 @@ def cutImage(imagecut, path, number, c_word):
         print('[+]Image Copyed!     ' + path + '/' + number + c_word + '-poster.jpg')
 
 
+_nas_cfg_cache = None
+
+
+def _nas_cfg():
+    """读取 config.local.ini 的 [nas] 配置；未启用返回 {}。"""
+    global _nas_cfg_cache
+    if _nas_cfg_cache is not None:
+        return _nas_cfg_cache
+    _nas_cfg_cache = {}
+    try:
+        cp = configparser.ConfigParser()
+        cp.read(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'config.local.ini'), encoding='utf-8')
+        if cp.has_section('nas') and cp.getboolean('nas', 'enable', fallback=False):
+            entries = []
+            for item in cp.get('nas', 'map', fallback='').split(';'):
+                if ':' in item:
+                    lp, rp = [x.strip() for x in item.split(':', 1)]
+                    if not lp.endswith('/'):
+                        lp += '/'
+                    if not rp.endswith('/'):
+                        rp += '/'
+                    if lp and rp != '/':
+                        entries.append((lp, rp))
+            entries.sort(key=lambda x: -len(x[0]))
+            if entries:
+                _nas_cfg_cache = {
+                    'host': cp.get('nas', 'host'),
+                    'port': cp.get('nas', 'port', fallback='22'),
+                    'user': cp.get('nas', 'user'),
+                    'key': cp.get('nas', 'key'),
+                    'map': entries,
+                }
+    except Exception as exc:
+        print('[!]NAS move config error: %s' % exc)
+    return _nas_cfg_cache
+
+
+_REMOTE_MOVE_PY = r"""
+import os, sys, shutil, unicodedata
+def the(p):
+    if os.path.exists(p): return p
+    d, b = os.path.split(p)
+    if not d or d == p: return p
+    d = the(d)
+    try: entries = os.listdir(d)
+    except OSError: return p
+    nb = unicodedata.normalize('NFC', b)
+    for e in entries:
+        if unicodedata.normalize('NFC', e) == nb:
+            return os.path.join(d, e)
+    return os.path.join(d, b) if d != os.path.dirname(p) else p
+s = the(sys.argv[1])
+d = the(sys.argv[2])
+if not os.path.exists(s):
+    sys.stderr.write('SRC_NOT_FOUND %s\n' % sys.argv[1]); sys.exit(2)
+if os.path.isdir(d):
+    d = os.path.join(d, os.path.basename(s))
+shutil.move(s, d)
+print('MOVED', d)
+"""
+
+
+def _nas_move(src, dst):
+    """源与目标都在 NAS 上时，经 SSH 在 NAS 本机 mv（跨共享卷由 NAS 内部拷贝），避开 SMB 两趟中转。
+    成功返回 True；不可用/失败返回 False，由调用方回退原逻辑。
+    远端路径用 NFC 归一化逐段匹配，解决 macOS(NFD/SMB) 与 NAS 卷上文件名编码不一致导致 stat 失败。"""
+    cfg = _nas_cfg()
+    if not cfg:
+        return False
+    rs = rd = None
+    for lp, rp in cfg['map']:
+        if rs is None and src.startswith(lp):
+            rs = rp + src[len(lp):]
+        if rd is None and dst.startswith(lp):
+            rd = rp + dst[len(lp):]
+    if rs is None or rd is None:
+        return False
+    remote = 'python3 -c %s %s %s' % (shlex.quote(_REMOTE_MOVE_PY), shlex.quote(rs), shlex.quote(rd))
+    cmd = ['ssh', '-i', cfg['key'], '-o', 'IdentityAgent=none', '-o', 'BatchMode=yes',
+           '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=15',
+           '-p', cfg['port'], '%s@%s' % (cfg['user'], cfg['host']), remote]
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=7200)
+    except Exception as exc:
+        print('[!]NAS move error: %s' % exc)
+        return False
+    if r.returncode == 0:
+        print('[+]NAS internal move done! ' + dst)
+        return True
+    print('[!]NAS move failed rc=%s: %s' % (r.returncode, r.stderr.decode('utf-8', 'replace').strip()[-300:]))
+    return False
+
+
 def move_file(src, dst):
-    """移动文件；跨卷（如本地 <-> SMB、或两个不同 SMB 卷）os.rename 会报 EXDEV，退回 shutil.move。"""
+    """移动文件：①同 NAS 走 SSH 内部 mv；②同卷 os.rename；③跨卷退回 shutil.move。"""
+    if _nas_move(src, dst):
+        return
     try:
         os.rename(src, dst)
     except OSError as exc:
