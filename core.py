@@ -84,7 +84,9 @@ def get_data_from_json(file_number, filepath, conf: config.Config):  # 从JSON�
     elif re.match(r"\d+\D+", file_number) or (
         "siro" in file_number or "SIRO" in file_number or "Siro" in file_number
     ):
-        sources.insert(0, sources.pop(sources.index("fanza")))
+        # fanza 已从 [priority] website 屏蔽；仅当其仍在列表时才提前
+        if "fanza" in sources:
+            sources.insert(0, sources.pop(sources.index("fanza")))
     elif "fc2" in file_number or "FC2" in file_number:
         sources.insert(0, sources.pop(sources.index("fc2")))
 
