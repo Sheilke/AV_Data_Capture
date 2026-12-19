@@ -88,7 +88,11 @@ def get_data_from_json(file_number, filepath, conf: config.Config):  # 从JSON�
     json_data = {}
     poster_candidates = []
     for source in sources:
-        data = json.loads(func_mapping[source](file_number))
+        try:
+            data = json.loads(func_mapping[source](file_number))
+        except Exception as source_err:
+            print('[-] %s failed: %s' % (source, source_err))
+            continue
 
         # 源站返回相对图片路径时（如 javbus 的 /pics/cover/xxx.jpg）按站点补全
         if data:

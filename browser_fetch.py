@@ -10,6 +10,7 @@
   同一个站点本次运行里记住「需要浏览器」，后续请求直接走浏览器，不再先试 requests。
 """
 
+import atexit
 import os
 import time
 from urllib.parse import urlparse
@@ -268,10 +269,20 @@ class _Browser:
             if img is None or form is None:
                 return False
             src = img.get_attribute("src") or ""
-            if src and src != self._solve_src:
+            now = time.time()
+            if src and now >= getattr(self, "_solve_next", 0):
+                # 等图片真正加载完再截图，否则可能截到空白图
+                for _ in range(12):
+                    try:
+                        if img.evaluate("e => e.complete && e.naturalWidth > 0"):
+                            break
+                    except Exception:
+                        break
+                    page.wait_for_timeout(500)
                 os.makedirs(SOLVE_DIR, exist_ok=True)
                 img.screenshot(path=SOLVE_IMG)
                 self._solve_src = src
+                self._solve_next = time.time() + 3
                 print("[!] 验证码已写到 {}，把答案写入 {} 即可自动填入。".format(SOLVE_IMG, SOLVE_TXT))
             if os.path.exists(SOLVE_TXT):
                 with open(SOLVE_TXT, encoding="utf-8") as fh:
@@ -437,3 +448,6 @@ def cookies_string(url: str) -> str:
 
 def close() -> None:
     _browser.close()
+
+
+atexit.register(close)

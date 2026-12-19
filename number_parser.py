@@ -33,6 +33,14 @@ def get_number(filepath: str) -> str:
     'FC2-1234567'
     """
     filepath = os.path.basename(filepath)
+    # 去掉 [4K]/【4K】/(无码) 这类标签，避免把标签内容当番号
+    stem, ext = os.path.splitext(filepath)
+    stem = re.sub(r'[\[\(【（][^\]\)】）]*[\]\)】）]', '', stem).strip(' ._-')
+    filepath = stem + ext
+    # 无分隔符的紧凑写法：PRED465 -> PRED-465
+    m = re.search(r'^([A-Za-z]{2,8}?)(\d{2,5})$', stem)
+    if m and not re.search(r'\d.*\d{3,}', m.group(1)):
+        return m.group(1) + '-' + m.group(2)
 
     if '-' in filepath or '_' in filepath:  # 普通提取番号 主要处理包含减号-和_的番号
         filepath = filepath.replace("_", "-")
